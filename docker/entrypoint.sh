@@ -137,7 +137,7 @@ set_envvars() {
   
   set_ini Peers remote_endpoint "${public_ip}"
   set_ini Server app_port "${wgd_port}"
-  
+  set_ini Server dashboard_api_key "true"  
   # Account settings - process all parameters
   [[ -n "$username" ]] && echo "Configuring user account:"
   # Basic account variables
@@ -185,6 +185,81 @@ set_envvars() {
     [[ -n "${!var}" ]] && set_ini Email "$field" "${!var}"
   done
 }
+# ---------- END REPLACEMENT ----------
+generate_api_key() {
+  echo "------------- GENERATING WGDashboard API KEY ----------------"
+
+  local DB_PATH="${WGDASH}/src/db/wgdashboard.db"
+
+  if ! command -v sqlite3 >/dev/null 2>&1; then
+    apk add --no-cache sqlite >/dev/null 2>&1 || {
+      echo "sqlite3 not available; skipping."; return
+    }
+  fi
+
+  grep -q "^\[Server\]" "$config_file" || echo "[Server]" >> "$config_file"
+  if grep -q "^dashboard_api_key" "$config_file"; then
+    sed -i "s/^dashboard_api_key.*/dashboard_api_key = true/" "$config_file"
+  else
+    awk '/^\[Server\]/{print;print "dashboard_api_key = true";next}1' "$config_file" > /tmp/.ini && mv /tmp/.ini "$config_file"
+  fi
+
+  for i in {1..30}; do
+    if [ -f "$DB_PATH" ] && sqlite3 "$DB_PATH" "SELECT 1 FROM sqlite_master WHERE type='table' AND name='DashboardAPIKeys';" | grep -q 1; then
+      break
+    fi
+    sleep 1
+  done
+  if [ ! -f "$DB_PATH" ]; then
+    echo "⚠️ DB not found at $DB_PATH; skipping API key generation."; return
+  fi
+  if ! sqlite3 "$DB_PATH" "SELECT 1 FROM sqlite_master WHERE type='table' AND name='DashboardAPIKeys';" | grep -q 1; then
+    echo "⚠️ Table DashboardAPIKeys not ready yet; skipping."; return
+  fi
+  echo "Using DB: $DB_PATH"
+
+  local existing_key expired_key api_key
+  existing_key=$(sqlite3 "$DB_PATH" 'SELECT "Key" FROM "DashboardAPIKeys" WHERE "ExpiredAt" IS NULL ORDER BY "CreatedAt" DESC LIMIT 1;')
+  if [ -n "$existing_key" ]; then
+    :
+  else
+    expired_key=$(sqlite3 "$DB_PATH" 'SELECT "Key" FROM "DashboardAPIKeys" WHERE "ExpiredAt" IS NOT NULL ORDER BY "CreatedAt" DESC LIMIT 1;')
+    if [ -n "$expired_key" ]; then
+      sqlite3 "$DB_PATH" "UPDATE \"DashboardAPIKeys\" SET \"ExpiredAt\"=NULL WHERE \"Key\"='$expired_key';"
+    else
+      api_key=$(python3 - <<'PY'
+import secrets; print(secrets.token_hex(32))
+PY
+)
+      sqlite3 "$DB_PATH" <<SQL
+INSERT INTO "DashboardAPIKeys" ("Key","CreatedAt","ExpiredAt")
+VALUES ('$api_key', CURRENT_TIMESTAMP, NULL);
+SQL
+    fi
+  fi
+
+  # always read back the key, strip CR/LF, and write to file cleanly
+  local DB_KEY
+  DB_KEY=$(sqlite3 "$DB_PATH" 'SELECT "Key" FROM "DashboardAPIKeys" WHERE "ExpiredAt" IS NULL ORDER BY "CreatedAt" DESC LIMIT 1;')
+  echo -n "$DB_KEY" | tr -d '\r\n' > /data/api_key.txt
+  chmod 600 /data/api_key.txt || true
+  echo "✅ API key saved to /data/api_key.txt"
+
+  ( cd "${WGDASH}/src" && /bin/bash ./wgd.sh restart ) || true
+
+  local K
+  K="$(tr -d '\r\n' </data/api_key.txt)"
+  for i in {1..20}; do
+    if curl -fsS "http://127.0.0.1:10086/api/handshake" -H "wg-dashboard-apikey: $K" >/dev/null 2>&1; then
+      echo "[HANDSHAKE OK] key accepted by API."; return
+    fi
+    sleep 1
+  done
+  echo "[HANDSHAKE FAIL] API did not accept /data/api_key.txt"
+  echo "[DEBUG] DB rows:"
+  sqlite3 "$DB_PATH" 'SELECT length("Key"), "Key", "ExpiredAt" FROM "DashboardAPIKeys";' 2>/dev/null || true
+  echo "[DEBUG] File bytes(hex): $(xxd -ps -c 256 /data/api_key.txt)"
+}
 
 # Start service and monitor logs
 start_and_monitor() {
@@ -201,8 +276,9 @@ start_and_monitor() {
   
   # Wait a second before continuing, to give the python program some time to get ready.
   sleep 1
+  generate_api_key
   echo -e "\nEnsuring container continuation."
-  
+    
   # Find and monitor log file
   local logdir="${WGDASH}/src/log"
   latestErrLog=$(find "$logdir" -name "error_*.log" -type f -print | sort -r | head -n 1)

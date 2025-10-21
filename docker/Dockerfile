@@ -2,8 +2,6 @@
 # AWG GOLANG BUILDING STAGE
 # Base: Alpine
 #
-
-# Pull the current golang-alpine image.
 FROM golang:1.25-alpine AS awg-go
 
 # Install build-dependencies.
@@ -21,13 +19,15 @@ ENV CGO_ENABLED=1
 
 # Change directory
 WORKDIR /workspace/awg
+
 # Compile the binaries
 RUN go mod download && \
     go mod verify && \
     go build -ldflags '-linkmode external -extldflags "-fno-PIC -static"' -v -o /usr/bin
+
 #
 # AWG TOOLS BUILDING STAGE
-# Base: Debian
+# Base: Alpine
 #
 FROM alpine:latest AS awg-tools
 
@@ -45,6 +45,7 @@ RUN mkdir -p /workspace && \
 
 # Change directory
 WORKDIR /workspace/awg-tools/src
+
 # Compile and change permissions
 RUN make && chmod +x wg*
 
@@ -52,8 +53,6 @@ RUN make && chmod +x wg*
 # PIP DEPENDENCY BUILDING
 # Base: Alpine
 #
-
-# Use the python-alpine image for building pip dependencies
 FROM python:3.13-alpine AS pip-builder
 
 # Add the build dependencies and create a Python virtual environment.
@@ -70,6 +69,7 @@ RUN apk add --no-cache \
 
 # Copy the requirements file into the build layer.
 COPY ./src/requirements.txt /opt/wgdashboard/src
+
 # Install the pip packages
 RUN . /opt/wgdashboard/src/venv/bin/activate && \
     pip3 install --upgrade pip && \
@@ -79,15 +79,14 @@ RUN . /opt/wgdashboard/src/venv/bin/activate && \
 # WGDashboard RUNNING STAGE
 # Base: Alpine
 #
-
-# Running with the python-alpine image.
 FROM python:3.13-alpine AS final
 LABEL maintainer="mukul@enigma"
 
 # Install only the runtime dependencies
+# ⬇️ ADDED `sqlite` here so /entrypoint.sh can use the sqlite3 CLI
 RUN apk add --no-cache \
     iproute2 iptables \
-    bash curl \
+    bash curl sqlite \
     wget unzip \
     procps sudo \
     tzdata wireguard-tools \
@@ -134,7 +133,6 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
 # Copy in the runtime script, essential.
 COPY ./docker/entrypoint.sh /entrypoint.sh
 
-#
 EXPOSE 10086
 WORKDIR $WGDASH/src
 
