@@ -119,8 +119,8 @@ RUN out_adapt=$(ip -o -4 route show to default | awk '{print $NF}') \
   && echo -e "[Interface]\n\
 Address = ${wg_net}/16\n\
 PrivateKey =\n\
-PostUp = iptables -A FORWARD -i enigma -o ${out_adapt} -j ACCEPT; iptables -A FORWARD -i ${out_adapt} -o enigma -m state --state RELATED,ESTABLISHED -j ACCEPT; iptables -t nat -I POSTROUTING 1 -s ${wg_net}/16 -o ${out_adapt} -j MASQUERADE; iptables -t mangle -A FORWARD -i enigma -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu\n\
-PostDown = iptables -D FORWARD -i enigma -o ${out_adapt} -j ACCEPT; iptables -D FORWARD -i ${out_adapt} -o enigma -m state --state RELATED,ESTABLISHED -j ACCEPT; iptables -t nat -D POSTROUTING -s ${wg_net}/16 -o ${out_adapt} -j MASQUERADE; iptables -t mangle -D FORWARD -i enigma -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu\n\
+PostUp = iptables -I FORWARD 1 -i enigma -o enigma -j DROP; iptables -A FORWARD -i enigma -o ${out_adapt} -j ACCEPT; iptables -A FORWARD -i ${out_adapt} -o enigma -m state --state RELATED,ESTABLISHED -j ACCEPT; iptables -t nat -I POSTROUTING 1 -s ${wg_net}/16 -o ${out_adapt} -j MASQUERADE; iptables -t mangle -A FORWARD -i enigma -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu\n\
+PostDown = iptables -D FORWARD -i enigma -o enigma -j DROP; iptables -D FORWARD -i enigma -o ${out_adapt} -j ACCEPT; iptables -D FORWARD -i ${out_adapt} -o enigma -m state --state RELATED,ESTABLISHED -j ACCEPT; iptables -t nat -D POSTROUTING -s ${wg_net}/16 -o ${out_adapt} -j MASQUERADE; iptables -t mangle -D FORWARD -i enigma -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu\n\
 ListenPort = ${wg_port}\n\
 SaveConfig = true\n\
 DNS = ${global_dns}" > /configs/enigma.conf.template \
